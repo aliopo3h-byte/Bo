@@ -49,6 +49,8 @@ def find_step(index, controls, item, aliases=None):
         direct = [c for c in hits if c["kind"] == "ComboBox"]
         if direct:
             hits = direct
+        elif not hits:
+            hits = [c for c in combos if c.get("offers_paper")]
         elif len(hits) == 1 and hits[0]["kind"] == "Text":
             h = hits[0]
             hits = [c for c in combos if abs(c["y"] - h["y"]) < max(c["h"], h["h"])
@@ -214,6 +216,8 @@ class Sequence:
             if not hwnd or winput.window_pid(hwnd) != self.pid:
                 continue
             c["kind"] = winput.control_role(winput.window_class(hwnd), c["kind"])
+            if c["kind"] == "ComboBox" and self.index == 2:
+                c["offers_paper"] = winput.combo_has_option(hwnd, (*STEPS[3], self.aliases[3]))
             if c["kind"] == "ComboBox" and self.index >= 3:
                 value, popup, rows = winput.native_combo(hwnd)
                 if value:

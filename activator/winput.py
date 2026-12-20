@@ -369,3 +369,19 @@ def native_combo(handle):
                                selected=i == selected, x=x, y=y, w=rect.right-rect.left,
                                h=rect.bottom-rect.top))
     return value, root_of(info.lst), result
+
+
+def combo_has_option(hwnd, names):
+    """Check a closed Win32 combo without changing the selection (CB_FINDSTRINGEXACT)."""
+    info = user32.SendMessageTimeoutW
+    info.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    for name in names:
+        if not name.strip():
+            continue
+        buf = ctypes.create_unicode_buffer(name)
+        index = ctypes.c_size_t()
+        if (info(hwnd, 0x158, -1, ctypes.addressof(buf), 2, 150, ctypes.byref(index))
+                and 0 <= index.value < 80):
+            return True
+    return False

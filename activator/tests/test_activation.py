@@ -126,3 +126,12 @@ def test_classic_winforms_pane_roles():
     assert winput.control_role("WindowsForms10.COMBOBOX.app.0.555", "Pane") == "ComboBox"
     assert winput.control_role("WindowsForms10.EDIT.app.0.555", "Pane") == "Edit"
     assert winput.control_role("WindowsForms10.Window.0.234", "Pane") == "Pane"
+
+
+def test_unnamed_method_requires_unique_exact_option():
+    method = control("Cash", "ComboBox", offers_paper=True)
+    unrelated = control("Cash", "ComboBox")
+    assert flow.find_step(2, [unrelated], ITEM) is None
+    assert flow.find_step(2, [method, unrelated], ITEM) is method
+    with pytest.raises(flow.Stopped):
+        flow.find_step(2, [method, method], ITEM)
