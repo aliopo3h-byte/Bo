@@ -32,7 +32,7 @@ wb = openpyxl.Workbook()
 ws = wb.active
 ws.append(["اسم الاشتراك", "اسم المشترك", "الهاتف", "الملاحظات", "تاريخ الانتهاء", "فئة الاشتراك"])
 for i, (n, c) in enumerate(zip(NAMES, ["92D050", "FF0000", "92D050"]), start=2):
-    ws.append(["kat-1-%d" % i, n, 7708753549, "", None, "1-Silver"])
+    ws.append(["kat-1-%d" % i, n, 7708753549, "موعد الغد" if i == 2 else "", None, "1-Silver"])
     ws.cell(row=i, column=2).fill = PatternFill("solid", fgColor=c)
 wb.save(xlsx)
 
@@ -91,6 +91,22 @@ try:
     app.search_var.set("حيدر")
     check("list search", len(app.tree.get_children()) == 1)
     app.search_var.set("")
+
+    app.search_var.set("موعد")
+    check("note search", len(app.tree.get_children()) == 1)
+    check("note beside name", app.tree.set("0", "notes") == "موعد الغد")
+    app.search_var.set("")
+    app.settings()
+    root.update()
+    app.settings_win.destroy()
+    app.details(app.items[0])
+    root.update()
+    app.details_win.destroy()
+    app.fold()
+    root.update()
+    check("fold panel", root.winfo_height() < 120)
+    app.restore()
+    root.update()
 
     # ---- تحديد الحقل
     winput.set_cursor(pos["x"], pos["y"])
@@ -188,6 +204,10 @@ try:
     si.unregister_open_with()
     check("registry cleaned", si.registered_command() is None)
 
+    root.withdraw()
+    root.update()
+    from windows_flow import exercise
+    exercise(tmp)
     print("messages:", [m[0] for m in msgs])
 except Exception:
     traceback.print_exc()

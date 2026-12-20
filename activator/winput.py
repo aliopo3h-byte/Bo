@@ -123,9 +123,12 @@ def set_cursor(x, y):
     user32.SetCursorPos(int(x), int(y))
 
 
-def click(x, y):
+def click(x, y, allowed=None):
     set_cursor(x, y)
     time.sleep(0.03)
+    if allowed and (user32.GetForegroundWindow() != allowed[0]
+                    or get_cursor() != (x, y) or root_at(x, y) not in allowed):
+        return False
     down, up = INPUT(type=INPUT_MOUSE), INPUT(type=INPUT_MOUSE)
     down.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTDOWN, 0, 0)
     up.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTUP, 0, 0)
@@ -214,6 +217,21 @@ def find_window(title="", cls=""):
             if test(t, c):
                 return hwnd
     return None
+
+
+def popups(hwnd, pid):
+    """Owned dropdown windows can live outside the main UI Automation subtree."""
+    found = []
+
+    def cb(other, _):
+        if (other != hwnd and user32.IsWindowVisible(other) and window_pid(other) == pid
+                and window_class(other) in ("ComboLBox", "#32768", "Popup")
+                and user32.GetAncestor(other, 3) == user32.GetAncestor(hwnd, 3)):
+            found.append(other)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found
 
 
 def force_foreground(hwnd):

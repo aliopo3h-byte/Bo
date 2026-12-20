@@ -12,13 +12,13 @@ from tkinter import filedialog, messagebox, ttk
 
 import shell_integration
 import winput
+from activation import STEPS, Sequence, Stopped
 from excel_reader import (BLUE, GREEN, LABELS, NONE, RED, YELLOW, ExcelError,
                           load_subscribers, normalize_ar, shorten_name)
 
-VERSION = "1.3"
+VERSION = "2.0"
 APP_TITLE = "مساعد التفعيل"
-ROW_BG = {GREEN: "#C6EFCE", RED: "#FFC7CE", BLUE: "#BDD7EE", YELLOW: "#FFEB9C", NONE: "#FFFFFF"}
-DONE_BG = "#D9D9D9"
+ROW_BG = {GREEN: "#E5F6EE", RED: "#FCE8E8", BLUE: "#E6F1FF", YELLOW: "#FFF3D8", NONE: "#FFFFFF"}
 WORD_CHOICES = {"الاسم كاملاً": 0, "أول كلمة": 1, "أول كلمتين": 2, "أول 3 كلمات": 3}
 
 log = logging.getLogger("activator")
@@ -94,18 +94,16 @@ class App:
         self.file_mtime = None
 
         root.title("%s %s" % (APP_TITLE, VERSION))
+        self.scale = max(1, root.winfo_fpixels("1i") / 96)
+        size = "%dx%d" % (self.px(370), self.px(398))
         try:
-            root.geometry(self.cfg.get("geometry", "580x680"))
+            root.geometry(self.cfg.get("compact_geometry", size))
         except tk.TclError:
-            root.geometry("580x680")
-        root.minsize(480, 420)
+            root.geometry(size)
+        root.minsize(self.px(315), self.px(235))
         root.attributes("-topmost", bool(self.cfg.get("topmost", True)))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.report_callback_exception = self.on_tk_error
-
-        style = ttk.Style()
-        style.configure("Treeview", font=("Segoe UI", 11), rowheight=28)
-        style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
 
         self.build_ui()
         if initial_file:
@@ -120,69 +118,81 @@ class App:
     # ------------------------------------------------------------ واجهة
     def build_ui(self):
         root = self.root
-        top = ttk.Frame(root, padding=6)
-        top.pack(fill="x")
-        ttk.Button(top, text="📂 فتح ملف إكسل", command=self.open_file).pack(side="right", padx=3)
-        ttk.Button(top, text="🔄", width=3, command=self.reload).pack(side="right", padx=3)
-        ttk.Button(top, text="🎯 تحديد حقل البحث", command=self.calibrate).pack(side="right", padx=3)
-        self.pos_label = ttk.Label(top, text="")
-        self.pos_label.pack(side="right", padx=6)
-        ttk.Button(top, text="📄", width=3, command=self.open_log).pack(side="left", padx=3)
-        if winput.IS_WIN:
-            ttk.Button(top, text="🔗 فتح باستخدام", command=self.register_shell).pack(side="left", padx=3)
-        self.update_pos_label()
-
-        flt = ttk.Frame(root, padding=(6, 0))
-        flt.pack(fill="x")
+        self.bg, self.ink, self.teal = "#F4F7FA", "#14283D", "#00756A"
+        root.configure(bg=self.bg)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 10), background=self.bg, foreground=self.ink)
+        style.configure("Treeview", rowheight=self.px(31), background="white",
+                        fieldbackground="white", borderwidth=0, font=("Segoe UI", 10))
+        style.configure("Treeview.Heading", background="#E3EBF2", foreground=self.ink,
+                        relief="flat", padding=4, font=("Segoe UI", 9, "bold"))
+        style.map("Treeview", background=[("selected", "#166961")], foreground=[("selected", "white")])
+        style.configure("TButton", padding=(6, 4), borderwidth=0, background="#E2EBF1")
+        style.map("TButton", background=[("active", "#D3E2ED")])
+        style.configure("Accent.TButton", background=self.teal, foreground="white")
+        style.map("Accent.TButton", background=[("active", "#005D54")])
+        style.configure("TEntry", padding=5)
+        style.configure("TCombobox", padding=4)
         self.filter_var = tk.StringVar(value=self.cfg.get("filter", GREEN))
-        for key in (GREEN, RED, BLUE, YELLOW, NONE, "all"):
-            text = "الكل" if key == "all" else LABELS[key].split(" -")[0]
-            ttk.Radiobutton(flt, text=text, value=key, variable=self.filter_var,
-                            command=self.refresh).pack(side="right", padx=3)
-
-        srch = ttk.Frame(root, padding=6)
-        srch.pack(fill="x")
-        ttk.Label(srch, text="بحث بالقائمة:").pack(side="right")
         self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *a: self.refresh())
-        ttk.Entry(srch, textvariable=self.search_var, justify="right").pack(side="right", fill="x", expand=True, padx=4)
-
-        opts = ttk.Frame(root, padding=(6, 0))
-        opts.pack(fill="x")
         self.send_var = tk.StringVar(value=self.cfg.get("send", "name"))
-        ttk.Label(opts, text="يُكتب في البحث:").pack(side="right")
-        ttk.Radiobutton(opts, text="اسم المشترك", value="name", variable=self.send_var).pack(side="right", padx=3)
-        ttk.Radiobutton(opts, text="اسم الاشتراك", value="sub", variable=self.send_var).pack(side="right", padx=3)
         self.words_var = tk.StringVar(value=self.cfg.get("words", "الاسم كاملاً"))
         if self.words_var.get() not in WORD_CHOICES:
             self.words_var.set("الاسم كاملاً")
-        ttk.Combobox(opts, textvariable=self.words_var, values=list(WORD_CHOICES), width=12,
-                     state="readonly", justify="right").pack(side="right", padx=3)
-
-        opts2 = ttk.Frame(root, padding=(6, 2))
-        opts2.pack(fill="x")
         self.method_var = tk.StringVar(value=self.cfg.get("method", "type"))
-        ttk.Label(opts2, text="طريقة الإدخال:").pack(side="right")
-        ttk.Radiobutton(opts2, text="كتابة مباشرة", value="type", variable=self.method_var).pack(side="right", padx=3)
-        ttk.Radiobutton(opts2, text="لصق Ctrl+V", value="paste", variable=self.method_var).pack(side="right", padx=3)
         self.enter_var = tk.BooleanVar(value=bool(self.cfg.get("enter", True)))
-        ttk.Checkbutton(opts2, text="ضغط Enter", variable=self.enter_var).pack(side="right", padx=8)
         self.top_var = tk.BooleanVar(value=bool(self.cfg.get("topmost", True)))
-        ttk.Checkbutton(opts2, text="فوق كل النوافذ", variable=self.top_var,
-                        command=lambda: root.attributes("-topmost", self.top_var.get())).pack(side="left", padx=3)
-        if winput.IS_WIN and not winput.is_admin():
-            ttk.Button(opts2, text="🛡 تشغيل كمسؤول", command=self.run_as_admin).pack(side="left", padx=3)
+        self.auto_var = tk.BooleanVar(value=bool(self.cfg.get("auto", False)))
+        self.aliases = [tk.StringVar(value=x) for x in self.cfg.get("aliases", [""]*5)]
+        self.sequence = None
+        self.calibrating = False
+        self.settings_win = None
+        self.details_win = None
 
-        body = ttk.Frame(root, padding=6)
+        self.panel = ttk.Frame(root, padding=(8, 7, 8, 4))
+        self.panel.pack(fill="both", expand=True)
+        top = ttk.Frame(self.panel)
+        top.pack(fill="x")
+        ttk.Button(top, text="فتح إكسل", style="Accent.TButton", width=10,
+                   command=self.open_file).pack(side="right")
+        self.pos_label = ttk.Button(top, width=13, command=self.calibrate)
+        self.pos_label.pack(side="right", padx=4)
+        self.update_pos_label()
+        ttk.Button(top, text="الإعدادات", width=9, command=self.settings).pack(side="left")
+
+        row = ttk.Frame(self.panel)
+        row.pack(fill="x", pady=(7, 3))
+        self.colors = {k: name.split(" -")[0] for k, name in LABELS.items()}
+        self.colors["all"] = "الكل"
+        self.color = ttk.Combobox(row, state="readonly", values=list(self.colors.values()),
+                                  width=9, justify="right")
+        self.color.set(self.colors.get(self.filter_var.get(), "الكل"))
+        self.color.pack(side="left", padx=(0, 5))
+        self.color.bind("<<ComboboxSelected>>", self.change_color)
+        ttk.Label(row, text="بحث").pack(side="right", padx=(5, 0))
+        search = ttk.Entry(row, textvariable=self.search_var, width=10, justify="right")
+        search.pack(side="right", fill="x", expand=True)
+        root.bind("<Control-f>", lambda e: search.focus_set())
+
+        mode = ttk.Frame(self.panel)
+        mode.pack(fill="x", pady=(2, 6))
+        ttk.Checkbutton(mode, text="متابعة إلى بطاقة التفعيل", variable=self.auto_var,
+                        command=self.mode_changed).pack(side="right")
+        self.count = ttk.Label(mode, foreground=self.teal, font=("Segoe UI", 9, "bold"))
+        self.count.pack(side="left")
+        self.status = ttk.Label(self.panel, text="افتح ملف إكسل للبدء", anchor="e",
+                                foreground="#405970", font=("Segoe UI", 9))
+        self.status.pack(side="bottom", fill="x", pady=(4, 0))
+        body = ttk.Frame(self.panel)
         body.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(body, columns=("phone", "sub", "name", "n"), show="headings", selectmode="browse")
-        for c, t, w, anchor in (("n", "ت", 40, "center"), ("name", "اسم المشترك", 230, "e"),
-                                ("sub", "اسم الاشتراك", 120, "center"), ("phone", "الهاتف", 110, "center")):
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor=anchor, stretch=(c == "name"))
+        self.tree = ttk.Treeview(body, columns=("notes", "name"), show="headings", selectmode="browse")
+        for c, t, w in (("notes", "الملاحظات", 147), ("name", "اسم المشترك", 181)):
+            self.tree.heading(c, text=t, anchor="e")
+            self.tree.column(c, width=self.px(w), minwidth=self.px(90), anchor="e", stretch=True)
         for key, bg in ROW_BG.items():
             self.tree.tag_configure(key, background=bg)
-        self.tree.tag_configure("done", background=DONE_BG, foreground="#777777")
+        self.tree.tag_configure("done", background="#E7EDF2", foreground="#60778A")
         sb = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         sb.pack(side="left", fill="y")
@@ -190,22 +200,100 @@ class App:
         self.tree.bind("<ButtonRelease-1>", self.on_click)
         self.tree.bind("<Return>", self.on_click)
         self.tree.bind("<Button-3>", self.toggle_done)
+        self.search_var.trace_add("write", lambda *a: self.refresh())
+        self.running = ttk.Frame(root, padding=5)
+        ttk.Button(self.running, text="إيقاف", width=7, command=self.cancel).pack(side="left")
+        self.progress = ttk.Label(self.running, anchor="e", foreground=self.teal)
+        self.progress.pack(side="right", fill="x", expand=True)
+        root.bind("<Escape>", lambda e: self.cancel())
 
-        bottom = ttk.Frame(root, padding=6)
-        bottom.pack(fill="x")
-        ttk.Button(bottom, text="مسح علامات (تم)", command=self.clear_done).pack(side="left")
-        self.status = ttk.Label(bottom, text="افتح ملف الإكسل للبدء", anchor="e")
-        self.status.pack(side="right", fill="x", expand=True)
+    def px(self, value):
+        return round(value * self.scale)
+
+    def mode_changed(self):
+        if self.auto_var.get():
+            self.enter_var.set(True)
+            self.set_status("اضغط الاسم للمتابعة • الملاحظة للتفاصيل")
+        else:
+            self.set_status("البحث فقط")
+
+    def change_color(self, _event):
+        self.filter_var.set(list(self.colors)[self.color.current()])
+        self.refresh()
+
+    def details(self, it):
+        if self.details_win and self.details_win.winfo_exists():
+            self.details_win.destroy()
+        win = self.details_win = tk.Toplevel(self.root)
+        win.title("تفاصيل المشترك")
+        win.transient(self.root)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=it["name"], font=("Segoe UI", 12, "bold"),
+                  anchor="e", wraplength=self.px(300)).pack(fill="x")
+        ttk.Label(frame, text="   •   ".join(filter(None, [it["sub"], it["phone"]])),
+                  foreground=self.teal, anchor="e").pack(fill="x", pady=5)
+        note = tk.Text(frame, wrap="word", font=("Segoe UI", 11), width=34, height=6,
+                       borderwidth=0, padx=7, pady=7, fg=self.ink)
+        note.tag_configure("right", justify="right")
+        note.insert("1.0", it["notes"] or "لا توجد ملاحظات", "right")
+        note.config(state="disabled")
+        note.pack(fill="both", expand=True)
+        ttk.Button(frame, text="إغلاق", command=win.destroy).pack(pady=(7, 0))
+        win.bind("<Escape>", lambda e: win.destroy())
+
+    def settings(self):
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            return
+        win = self.settings_win = tk.Toplevel(self.root)
+        win.title("الإعدادات")
+        win.transient(self.root)
+        box = ttk.Frame(win, padding=12)
+        box.pack(fill="both", expand=True)
+        for var, values in ((self.send_var, [("اسم المشترك", "name"), ("اسم الاشتراك", "sub")]),
+                            (self.method_var, [("كتابة مباشرة", "type"), ("لصق Ctrl+V", "paste")])):
+            line = ttk.Frame(box)
+            line.pack(fill="x", pady=3)
+            for text, value in values:
+                ttk.Radiobutton(line, text=text, value=value, variable=var).pack(side="right", padx=5)
+            if var is self.send_var:
+                ttk.Combobox(box, textvariable=self.words_var, values=list(WORD_CHOICES),
+                             state="readonly", justify="right").pack(fill="x", pady=3)
+        ttk.Checkbutton(box, text="ضغط Enter بعد البحث", variable=self.enter_var,
+                        command=self.enter_changed).pack(anchor="e")
+        ttk.Checkbutton(box, text="فوق كل النوافذ", variable=self.top_var,
+                        command=lambda: self.root.attributes("-topmost", self.top_var.get())).pack(anchor="e")
+        ttk.Separator(box).pack(fill="x", pady=6)
+        ttk.Label(box, text="تسميات بديلة للأزرار (اختياري)", foreground=self.teal,
+                  font=("Segoe UI", 10, "bold")).pack(anchor="e")
+        for i, step in enumerate(STEPS):
+            line = ttk.Frame(box)
+            line.pack(fill="x", pady=2)
+            ttk.Label(line, text=step[0], anchor="e", width=19).pack(side="right")
+            ttk.Entry(line, textvariable=self.aliases[i], width=17, justify="right").pack(side="left")
+        ttk.Separator(box).pack(fill="x", pady=6)
+        buttons = [("تحديث الملف", self.reload), ("مسح العلامات", self.clear_done), ("السجل", self.open_log)]
+        if winput.IS_WIN:
+            buttons.append(("فتح باستخدام", self.register_shell))
+            if not winput.is_admin():
+                buttons.append(("تشغيل كمسؤول", self.run_as_admin))
+        buttons.append(("حفظ وإغلاق", lambda: (self.on_close(save_only=True), win.destroy())))
+        grid = ttk.Frame(box)
+        grid.pack(fill="x")
+        grid.columnconfigure((0, 1), weight=1)
+        for i, (title, action) in enumerate(buttons):
+            ttk.Button(grid, text=title, command=action).grid(row=i//2, column=i%2, sticky="ew", padx=2, pady=2)
+
+    def enter_changed(self):
+        if not self.enter_var.get():
+            self.auto_var.set(False)
 
     def set_status(self, text):
-        self.status.config(text=text)
+        self.status.config(text=text, wraplength=max(self.px(270), self.root.winfo_width() - 22))
 
     def update_pos_label(self):
-        t = self.cfg.get("target")
-        if t:
-            self.pos_label.config(text="✔ الحقل محدد: " + (t.get("title") or "")[:22], foreground="green")
-        else:
-            self.pos_label.config(text="⚠ لم يتم تحديد حقل البحث", foreground="red")
+        self.pos_label.config(text="تغيير الحقل" if self.cfg.get("target") else "تحديد الحقل")
 
     # ------------------------------------------------------------ الملف
     def open_file(self):
@@ -263,7 +351,7 @@ class App:
         """استلام ملف أُرسل من نسخة ثانية للبرنامج (فتح ملف إكسل بينما البرنامج يعمل)."""
         try:
             p = request_path()
-            if os.path.exists(p):
+            if not self.busy and os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
                     path = f.read().strip()
                 os.remove(p)
@@ -280,7 +368,7 @@ class App:
         """إعادة تحميل الملف تلقائياً عند حفظه من إكسل."""
         try:
             p = self.cfg.get("last_file")
-            if p and os.path.exists(p) and self.file_mtime and os.path.getmtime(p) != self.file_mtime:
+            if not self.busy and p and os.path.exists(p) and self.file_mtime and os.path.getmtime(p) != self.file_mtime:
                 if self.load(p, quiet=True):
                     self.set_status("🔄 تم تحديث الملف تلقائياً")
                 else:
@@ -298,16 +386,14 @@ class App:
         for i, it in enumerate(self.items):
             if f != "all" and it["color"] != f:
                 continue
-            if q and q not in normalize_ar(it["name"]) and q not in normalize_ar(it["sub"]) and q not in it["phone"]:
+            if q and q not in normalize_ar(it["name"]) and q not in normalize_ar(it["sub"]) and q not in it["phone"] and q not in normalize_ar(it["notes"]):
                 continue
             shown += 1
             is_done = done_key(it) in self.done
             self.tree.insert("", "end", iid=str(i), tags=("done" if is_done else it["color"],),
-                             values=(it["phone"], it["sub"], ("✔ " if is_done else "") + it["name"], shown))
-        counts = {c: sum(1 for i in self.items if i["color"] == c) for c in (GREEN, RED, BLUE, YELLOW)}
-        done_green = sum(1 for i in self.items if i["color"] == GREEN and done_key(i) in self.done)
-        self.set_status("المعروض: %d | أخضر %d (تم %d) | أحمر %d | أزرق %d | أصفر %d" % (
-            shown, counts[GREEN], done_green, counts[RED], counts[BLUE], counts[YELLOW]))
+                             values=(" ".join(it["notes"].split()) or "—", ("✓ " if is_done else "") + it["name"]))
+        self.count.config(text="%d مشترك" % shown)
+        self.set_status("اضغط الاسم للبحث • الملاحظة للتفاصيل" if shown else "لا توجد نتائج • جرّب اختيار الكل")
 
     # ------------------------------------------------------------ تحديد الحقل
     def calibrate(self):
@@ -316,13 +402,16 @@ class App:
                 "بعد الضغط على موافق: ضع مؤشر الماوس فوق حقل (بحث عن مشترك) في برنامج الاشتراكات "
                 "واتركه هناك لمدة 4 ثواني.\n(لا تضغط، فقط ضع المؤشر)"):
             return
+        self.calibrating = True
         self._countdown(4)
 
     def _countdown(self, n):
         if n > 0:
-            self.pos_label.config(text="ضع المؤشر على الحقل... %d" % n, foreground="blue")
+            self.pos_label.config(text="المؤشر… %d" % n, state="disabled")
             self.root.after(1000, lambda: self._countdown(n - 1))
             return
+        self.calibrating = False
+        self.pos_label.config(state="normal")
         self._capture_target()
 
     def _capture_target(self):
@@ -358,7 +447,8 @@ class App:
         if not (winput.is_window(hwnd) and winput.window_title(hwnd) == t.get("title")):
             hwnd = winput.find_window(t.get("title", ""), t.get("cls", ""))
             self.hwnd = hwnd
-        if not hwnd:
+        if (not hwnd or winput.window_class(hwnd) != t["cls"] or not t["title"]
+                or winput.window_title(hwnd) != t["title"]):
             return None
         l, tp, r, b = winput.window_rect(hwnd)
         w, h = max(1, r - l), max(1, b - tp)
@@ -379,28 +469,100 @@ class App:
         if not iid or self.busy:
             return
         it = self.items[int(iid)]
+        if (event is not None and event.type == tk.EventType.ButtonRelease
+                and self.tree.identify_column(event.x) == "#1"):
+            self.details(it)
+            return
         text = it["sub"] if self.send_var.get() == "sub" and it["sub"] else \
             shorten_name(it["name"], WORD_CHOICES.get(self.words_var.get(), 0))
         self.tree.selection_set(iid)
         self.root.after(30, lambda: self.send(it, iid, text))
 
     def send(self, it, iid, text):
-        if self.busy:
+        if self.busy or self.calibrating or not self.tree.exists(iid) or self.items[int(iid)] is not it:
             return
+        auto = self.auto_var.get()
+        if auto and (done_key(it) in self.done or it["color"] != GREEN):
+            if not messagebox.askokcancel(APP_TITLE, "الاسم معلّم مسبقاً أو غير أخضر. متابعة خطوات البطاقة؟\n" + it["name"]):
+                return
         self.busy = True
         try:
-            if self.deliver(text):
-                self.done.add(done_key(it))
-                self.set_status("✔ تم إرسال: " + text)
-                self.refresh()
-                if self.tree.exists(iid):
-                    self.tree.selection_set(iid)
-                    self.tree.see(iid)
+            if auto:
+                self.enter_var.set(True)
+                self.fold()
+            if not self.deliver(text):
+                return
+            if auto:
+                self.sequence = Sequence(self.hwnd, it, [a.get() for a in self.aliases])
+                self.active_row = (it, iid)
+                self.root.after(350, self.advance)
+            else:
+                self.mark_row(it, iid)
+                self.set_status("أُرسل للبحث • " + text)
         except Exception as e:
             log.exception("deliver failed")
-            messagebox.showerror(APP_TITLE, "تعذر الكتابة في البرنامج:\n%s\n\n(راجع السجل 📄)" % e)
+            messagebox.showerror(APP_TITLE, "تعذّر بدء العملية:\n%s" % e)
         finally:
-            self.busy = False
+            if not self.sequence:
+                self.restore()
+
+    def mark_row(self, it, iid):
+        self.done.add(done_key(it))
+        self.refresh()
+        if self.tree.exists(iid):
+            self.tree.selection_set(iid)
+            self.tree.see(iid)
+
+    def fold(self):
+        for win in (self.details_win, self.settings_win):
+            if win and win.winfo_exists():
+                win.destroy()
+        self.old_geometry = self.root.geometry()
+        self.panel.pack_forget()
+        self.running.pack(fill="both", expand=True)
+        self.progress.config(text="جارٍ البحث…")
+        self.root.minsize(self.px(260), self.px(42))
+        self.root.geometry("%dx%d" % (self.px(310), self.px(48)))
+        self.root.update_idletasks()
+
+    def restore(self):
+        self.busy = False
+        if hasattr(self, "old_geometry"):
+            self.running.pack_forget()
+            self.panel.pack(fill="both", expand=True)
+            self.root.minsize(self.px(315), self.px(235))
+            self.root.geometry(self.old_geometry)
+            del self.old_geometry
+
+    def cancel(self):
+        if self.sequence:
+            self.finish("توقّفت المتابعة بطلبك.")
+
+    def finish(self, msg):
+        seq, self.sequence = self.sequence, None
+        try:
+            seq.reader.close()
+        finally:
+            self.restore()
+            self.set_status(msg)
+
+    def advance(self):
+        seq = self.sequence
+        if not seq:
+            return
+        try:
+            index = seq.index
+            self.progress.config(text="%d / 5   %s" % (index+1, STEPS[index][0]))
+            if seq.tick():
+                self.mark_row(*self.active_row)
+                self.finish("ضُغط زر بطاقة التفعيل • راجع النتيجة")
+                return
+            self.root.after(350 if seq.index != index else 105, self.advance)
+        except Stopped as e:
+            self.finish("توقف عند " + STEPS[seq.index][0] + " • " + str(e))
+        except Exception:
+            log.exception("activation stopped")
+            self.finish("تعذّرت متابعة الخطوات. راجع السجل.")
 
     def deliver(self, text):
         """يكتب النص في حقل البحث. يرجع True عند النجاح."""
@@ -430,34 +592,41 @@ class App:
 
         old = winput.get_cursor()
         if not winput.force_foreground(hwnd):
-            log.warning("could not bring target to foreground (continuing)")
-        time.sleep(0.12)
-        cover = winput.root_at(x, y)
-        if cover and winput.window_pid(cover) == winput.own_pid():
-            messagebox.showwarning(APP_TITLE, "نافذة المساعد تغطي حقل البحث!\n"
-                                              "حرّكها بعيداً عن الحقل (أو أزل علامة فوق كل النوافذ) وحاول مجدداً.")
+            messagebox.showwarning(APP_TITLE, "تعذّر إظهار نافذة الاشتراكات.")
             return False
+        time.sleep(0.12)
 
+        def focused():
+            return winput.user32.GetForegroundWindow() == hwnd and winput.root_at(x, y) == hwnd
+
+        if not focused():
+            messagebox.showwarning(APP_TITLE, "حقل البحث مغطّى. حرّك النافذة وحاول مجدداً.")
+            return False
         paste = self.method_var.get() == "paste"
-        if paste:
-            winput.set_clipboard(text)
-        ok = winput.click(x, y)
-        time.sleep(0.2)
-        winput.hotkey(winput.VK_CONTROL, winput.VK_A)   # مسح أي اسم سابق
-        winput.press(winput.VK_DELETE)
-        winput.press(winput.VK_END)
-        winput.hotkey(winput.VK_SHIFT, winput.VK_HOME)
-        winput.press(winput.VK_DELETE)
-        time.sleep(0.05)
-        ok &= winput.hotkey(winput.VK_CONTROL, winput.VK_V) if paste else winput.type_unicode(text)
-        if self.enter_var.get():
-            time.sleep(0.15)
-            ok &= winput.press(winput.VK_RETURN)
-        time.sleep(0.05)
-        winput.set_cursor(*old)
-        log.info("sent %r method=%s at=(%d,%d) ok=%s", text, "paste" if paste else "type", x, y, ok)
+        if paste and not winput.set_clipboard(text):
+            raise RuntimeError("تعذّر النسخ إلى الحافظة.")
+        try:
+            if not winput.click(x, y, allowed=(hwnd,)):
+                raise RuntimeError("تعذّر النقر داخل حقل البحث.")
+            time.sleep(0.2)
+            if not focused():
+                raise RuntimeError("تغيّرت نافذة البحث.")
+            ok = (winput.hotkey(winput.VK_CONTROL, winput.VK_A) and winput.press(winput.VK_DELETE)
+                  and winput.press(winput.VK_END) and winput.hotkey(winput.VK_SHIFT, winput.VK_HOME)
+                  and winput.press(winput.VK_DELETE))
+            time.sleep(0.05)
+            if ok and focused():
+                ok = winput.hotkey(winput.VK_CONTROL, winput.VK_V) if paste else winput.type_unicode(text)
+            else:
+                ok = False
+            if ok and self.enter_var.get():
+                time.sleep(0.15)
+                ok = focused() and winput.press(winput.VK_RETURN)
+            time.sleep(0.05)
+        finally:
+            winput.set_cursor(*old)
         if not ok:
-            messagebox.showwarning(APP_TITLE, "ويندوز رفض إرسال الكتابة.\nجرّب زر (🛡 تشغيل كمسؤول).")
+            messagebox.showwarning(APP_TITLE, "توقفت الكتابة، تحقّق من حقل البحث.")
         return bool(ok)
 
     # ------------------------------------------------------------ متفرقات
@@ -493,9 +662,12 @@ class App:
         self.set_status("⚠ خطأ: %s" % val)
 
     def on_close(self, save_only=False):
+        if self.sequence:
+            self.cancel()
         self.cfg.update(filter=self.filter_var.get(), send=self.send_var.get(), enter=self.enter_var.get(),
                         method=self.method_var.get(), words=self.words_var.get(), topmost=self.top_var.get(),
-                        geometry=self.root.geometry(), done=sorted(self.done))
+                        compact_geometry=self.root.geometry(), done=sorted(self.done),
+                        auto=self.auto_var.get(), aliases=[v.get().strip() for v in self.aliases])
         save_config(self.cfg)
         if not save_only:
             self.root.destroy()

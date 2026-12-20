@@ -174,17 +174,20 @@ def load_subscribers(path):
             continue
         header_idx, headers = -1, []
         for idx, row in enumerate(rows[:10]):
-            hs = [_norm(c.value) for c in row]
-            if any("اسم المشترك" in h for h in hs):
+            hs = [normalize_ar(c.value) for c in row]
+            if any("اسم المشترك" in h or h in ("الاسم", "اسم الزبون", "subscriber name") for h in hs):
                 header_idx, headers = idx, hs
                 break
         if headers:
             name_col = _find_col(headers, "اسم المشترك")
+            if name_col is None:
+                name_col = next(i for i, h in enumerate(headers) if h in ("الاسم", "اسم الزبون", "subscriber name"))
             sub_col = _find_col(headers, "اسم الاشتراك")
             phone_col = _find_col(headers, "الهاتف", "رقم")
-            notes_col = _find_col(headers, "ملاحظ")
+            notes_cols = [i for i, h in enumerate(headers)
+                          if any(k in h for k in ("ملاحظ", "ملاحض", "تعليق", "note", "remark", "comment"))]
         else:  # بدون عناوين: العمود الأول هو الاسم
-            name_col, sub_col, phone_col, notes_col = 0, None, None, None
+            name_col, sub_col, phone_col, notes_cols = 0, None, None, []
 
         def val(row, col):
             if col is None or col >= len(row):
@@ -203,11 +206,13 @@ def load_subscribers(path):
                     color = cell_category(c, theme)
                     if color != NONE:
                         break
+            notes = [val(row, col) for col in notes_cols]
+            notes.extend(c.comment.text.strip() for c in row if c.comment)
             result.append({
                 "name": name,
                 "sub": val(row, sub_col),
                 "phone": val(row, phone_col),
-                "notes": val(row, notes_col),
+                "notes": " • ".join(dict.fromkeys(n for n in notes if n)),
                 "color": color,
                 "row": row[0].row,
                 "sheet": ws.title,

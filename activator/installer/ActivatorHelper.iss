@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "1.3"
+  #define AppVersion "2.0"
 #endif
 #define AppTitle "مساعد التفعيل"
 #define ExeName "ActivatorHelper.exe"
