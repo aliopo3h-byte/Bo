@@ -135,7 +135,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 if ($kind -in 'ListItem','RadioButton') {
                     $sel = $el.GetCurrentPropertyValue([System.Windows.Automation.SelectionItemPattern]::IsSelectedProperty)
                 }
-                $rows.Add(@{name=[string]$c.Name;kind=$kind;enabled=$c.IsEnabled;value=[string]$value;
+                $rows.Add(@{hwnd=[long]$c.NativeWindowHandle;name=[string]$c.Name;kind=$kind;enabled=$c.IsEnabled;value=[string]$value;
                     selected=[bool]$sel;x=[int]($r.X+$r.Width/2);y=[int]($r.Y+$r.Height/2);
                     w=[int]$r.Width;h=[int]$r.Height})
             }
@@ -206,6 +206,26 @@ class Sequence:
             raise Stopped("تغيّرت نافذة البحث.")
         return (fg, *winput.popups(fg, self.pid))
 
+    def enrich(self, controls, handles):
+        native_rows = []
+        allowed = list(handles)
+        for c in controls:
+            hwnd = c.get("hwnd")
+            if not hwnd or winput.window_pid(hwnd) != self.pid:
+                continue
+            c["kind"] = winput.control_role(winput.window_class(hwnd), c["kind"])
+            if c["kind"] == "ComboBox" and self.index >= 3:
+                value, popup, rows = winput.native_combo(hwnd)
+                if value:
+                    c["value"] = value
+                if popup and rows:
+                    if popup not in allowed:
+                        allowed.append(popup)
+                    native_rows.extend(rows)
+        if native_rows:
+            controls = [c for c in controls if c["kind"] != "ListItem"] + native_rows
+        return controls, tuple(allowed)
+
     def tick(self):
         if winput.user32.GetAsyncKeyState(0x1B) & 0x8000:
             raise Stopped("أوقفت المتابعة.")
@@ -229,8 +249,9 @@ class Sequence:
         if requested != handles:
             self.previous = None
             return False
+        controls, allowed = self.enrich(controls, handles)
         hit = find_step(self.index, controls, self.item, self.aliases)
-        position = (handles, hit["x"], hit["y"], hit["kind"]) if hit else None
+        position = (allowed, hit["x"], hit["y"], hit["kind"]) if hit else None
         # Wait for the same control in two successive snapshots (page transitions).
         if not hit or position != self.previous:
             self.previous = position
@@ -238,9 +259,9 @@ class Sequence:
         x, y = hit["x"], hit["y"]
         if hit["kind"] == "ComboBox":
             x += max(0, hit["w"] // 2 - 10)
-        if self.windows() != handles or winput.root_at(x, y) not in handles:
+        if self.windows() != handles or winput.root_at(x, y) not in allowed:
             raise Stopped("الزر مغطى بنافذة أخرى.")
-        if not winput.click(x, y, allowed=handles):
+        if not winput.click(x, y, allowed=allowed):
             raise Stopped("تعذّر الضغط على الزر.")
         self.index += 1
         self.previous = None

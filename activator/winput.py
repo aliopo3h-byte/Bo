@@ -309,3 +309,63 @@ def release_instance():
     if _mutex:
         kernel32.CloseHandle(_mutex)
         _mutex = None
+
+
+def control_role(cls, default):
+    """Classic WinForms handles may be reported as generic UI Automation panes."""
+    if default not in ("Pane", "Custom"):
+        return default
+    parts = cls.upper().split(".")
+    key = parts[1] if len(parts) > 1 and parts[0].startswith("WINDOWSFORMS") else parts[0]
+    return {"STATIC": "Text", "BUTTON": "Button", "COMBOBOX": "ComboBox",
+            "EDIT": "Edit", "LISTBOX": "List"}.get(key, default)
+
+
+def native_combo(handle):
+    """Return the selected label, dropdown handle and fully visible native list rows."""
+    class ComboInfo(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("item", wintypes.RECT), ("button", wintypes.RECT),
+                    ("state", wintypes.DWORD), ("combo", wintypes.HWND),
+                    ("edit", wintypes.HWND), ("lst", wintypes.HWND)]
+
+    info = ComboInfo()
+    info.size = ctypes.sizeof(info)
+    user32.GetComboBoxInfo.argtypes = (wintypes.HWND, ctypes.POINTER(ComboInfo))
+    if not user32.GetComboBoxInfo(handle, ctypes.byref(info)) or not info.lst:
+        return "", None, []
+
+    send = user32.SendMessageTimeoutW
+    send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+
+    def read(hwnd, msg, index=0, ptr=0):
+        result = ctypes.c_size_t()
+        if not send(hwnd, msg, index, ptr, 2, 150, ctypes.byref(result)):
+            return -1
+        return ctypes.c_ssize_t(result.value).value
+
+    def option(i):
+        if i < 0 or not 0 <= read(handle, 0x149, i) <= 1024:  # CB_GETLBTEXTLEN
+            return ""
+        buf = ctypes.create_unicode_buffer(1025)
+        return buf.value if read(handle, 0x148, i, ctypes.addressof(buf)) >= 0 else ""
+
+    selected = read(handle, 0x147)  # CB_GETCURSEL
+    value = option(selected)
+    if not user32.IsWindowVisible(info.lst) or window_pid(info.lst) != window_pid(handle):
+        return value, None, []
+    result = []
+    origin = wintypes.POINT()
+    user32.ClientToScreen(wintypes.HWND(info.lst), ctypes.byref(origin))
+    left, top, right, bottom = window_rect(info.lst)
+    for i in range(min(80, read(handle, 0x146))):  # CB_GETCOUNT
+        rect = wintypes.RECT()
+        if read(info.lst, 0x198, i, ctypes.addressof(rect)) < 0:  # LB_GETITEMRECT
+            continue
+        x = origin.x + (rect.left + rect.right) // 2
+        y = origin.y + (rect.top + rect.bottom) // 2
+        if left <= x < right and top <= y < bottom:
+            result.append(dict(name=option(i), kind="ListItem", value="", enabled=True,
+                               selected=i == selected, x=x, y=y, w=rect.right-rect.left,
+                               h=rect.bottom-rect.top))
+    return value, root_of(info.lst), result

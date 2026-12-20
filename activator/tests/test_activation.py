@@ -117,3 +117,12 @@ def test_stop(mock_environment, reason):
     with pytest.raises(flow.Stopped):
         snapshot(seq, controls)
     assert not calls
+
+
+def test_classic_winforms_pane_roles():
+    import winput
+    assert winput.control_role("WindowsForms10.STATIC.app.0.234", "Pane") == "Text"
+    assert winput.control_role("WindowsForms10.BUTTON.app.0.123", "Pane") == "Button"
+    assert winput.control_role("WindowsForms10.COMBOBOX.app.0.555", "Pane") == "ComboBox"
+    assert winput.control_role("WindowsForms10.EDIT.app.0.555", "Pane") == "Edit"
+    assert winput.control_role("WindowsForms10.Window.0.234", "Pane") == "Pane"
