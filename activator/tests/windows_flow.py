@@ -6,6 +6,7 @@ from pathlib import Path
 
 import winput
 from activation import Sequence
+import activation
 
 FORM = r"""
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,16 @@ def exercise(tmp):
     host = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-Command", FORM],
                             env=dict(os.environ, TEST_HWND=str(ready), TEST_RESULT=str(result)))
     seq = None
+    observed = set()
+    find_step = activation.find_step
+
+    def trace(index, controls, item, aliases):
+        if index not in observed and controls:
+            observed.add(index)
+            print("mock step", index + 1, ascii(controls)[:2400], flush=True)
+        return find_step(index, controls, item, aliases)
+
+    activation.find_step = trace
     try:
         for _ in range(100):
             if ready.exists() and ready.stat().st_size:
@@ -71,7 +82,10 @@ def exercise(tmp):
         assert result.read_text(encoding="utf-8-sig") == "Paper Card"
         print("PASS mock activation sequence incl. Paper Card", flush=True)
     finally:
+        activation.find_step = find_step
         if seq:
+            if seq.reader.error:
+                print("mock reader", ascii(seq.reader.error))
             seq.reader.close()
         host.kill()
         host.wait()

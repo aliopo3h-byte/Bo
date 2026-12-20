@@ -98,39 +98,39 @@ def find_step(index, controls, item, aliases=None):
 # Windows' built-in UI Automation reader. No Excel or subscriber text is inserted into
 # commands. Only numeric window handles go to stdin. The reader has no click capability.
 _READER = r"""
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $ae = [System.Windows.Automation.AutomationElement]
-$cache = [System.Windows.Automation.CacheRequest]::new()
-foreach ($p in @($ae::NameProperty,$ae::ControlTypeProperty,$ae::BoundingRectangleProperty,
-                $ae::IsEnabledProperty,$ae::IsOffscreenProperty)) { $cache.Add($p) }
-$cache.Push()
 while ($null -ne ($line = [Console]::ReadLine())) {
     $rows = [Collections.Generic.List[object]]::new()
     try {
         foreach ($id in $line.Split(',')) {
-            $root = $ae::FromHandle([IntPtr][long]$id)
+            $root = $ae::FromHandle([IntPtr]::new([long]$id))
             if (!$root) { continue }
             $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                 [System.Windows.Automation.Condition]::TrueCondition)
             foreach ($el in $elements) {
-                $c = $el.Cached
+                $c = $el.Current
                 $r = $c.BoundingRectangle
                 if ($c.IsOffscreen -or $r.IsEmpty -or $r.Width -lt 1 -or $r.Height -lt 1) { continue }
                 $kind = $c.ControlType.ProgrammaticName.Split('.')[-1]
                 $value = ''
                 $sel = $false
                 if ($kind -in 'Custom','DataItem','ListItem') {
-                    $value = $el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty)
+                    try { $value = $el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty) }
+                    catch { $value = '' }
                 }
                 if ($kind -eq 'ComboBox') {
-                    $value = $el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty)
+                    try { $value = $el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty) }
+                    catch { $value = '' }
+                    try {
                     $pat = $null
                     if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$pat)) {
                         $selected = $pat.Current.GetSelection()
                         if ($selected.Length -eq 1) { $value = $selected[0].Current.Name }
                     }
+                    } catch {}
                 }
                 if ($kind -in 'ListItem','RadioButton') {
                     $sel = $el.GetCurrentPropertyValue([System.Windows.Automation.SelectionItemPattern]::IsSelectedProperty)
@@ -140,8 +140,13 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                     w=[int]$r.Width;h=[int]$r.Height})
             }
         }
-        [Console]::WriteLine((ConvertTo-Json -InputObject $rows.ToArray() -Depth 3 -Compress))
-    } catch { [Console]::WriteLine('[]') }
+        $outputRows = $rows.ToArray()
+        $json = ConvertTo-Json -InputObject $outputRows -Depth 3 -Compress
+        [Console]::WriteLine([string]$json)
+    } catch {
+        $json = ConvertTo-Json -InputObject @{error=$_.Exception.Message;line=$_.InvocationInfo.ScriptLineNumber} -Compress
+        [Console]::WriteLine([string]$json)
+    }
 }
 """
 
@@ -154,13 +159,18 @@ class Reader:
             [ps, "-NoProfile", "-NonInteractive", "-Command", _READER],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
+        self.error = None
         self.results = queue.Queue()
         threading.Thread(target=self._collect, daemon=True).start()
 
     def _collect(self):
         try:
             for line in self.process.stdout:
-                self.results.put(json.loads(line))
+                result = json.loads(line.lstrip("\ufeff"))
+                if isinstance(result, dict) and "error" in result:
+                    self.error = result
+                    result = []
+                self.results.put(result)
         finally:
             self.results.put(None)
 
