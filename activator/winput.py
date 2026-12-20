@@ -59,6 +59,8 @@ if IS_WIN:
     user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
     user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
     user32.IsWindow.argtypes = (wintypes.HWND,)
+    user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+    user32.GetWindow.restype = wintypes.HWND
     user32.IsWindowVisible.argtypes = (wintypes.HWND,)
     user32.IsIconic.argtypes = (wintypes.HWND,)
     user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
@@ -123,16 +125,65 @@ def set_cursor(x, y):
     user32.SetCursorPos(int(x), int(y))
 
 
+def _left_click():
+    down, up = INPUT(type=INPUT_MOUSE), INPUT(type=INPUT_MOUSE)
+    down.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTDOWN, 0, 0)
+    up.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTUP, 0, 0)
+    return _send([down, up])
+
+
 def click(x, y, allowed=None):
     set_cursor(x, y)
     time.sleep(0.03)
     if allowed and (user32.GetForegroundWindow() != allowed[0]
                     or get_cursor() != (x, y) or root_at(x, y) not in allowed):
         return False
-    down, up = INPUT(type=INPUT_MOUSE), INPUT(type=INPUT_MOUSE)
-    down.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTDOWN, 0, 0)
-    up.u.mi = MOUSEINPUT(0, 0, 0, MOUSE_LEFTUP, 0, 0)
-    return _send([down, up])
+    return _left_click()
+
+
+def click_in_process(x, y, pid):
+    """ينقر فقط إذا كانت النافذة الأمامية والنافذة تحت المؤشر تابعتين لبرنامج الاشتراكات."""
+    set_cursor(x, y)
+    time.sleep(0.03)
+    fg = user32.GetForegroundWindow()
+    top = root_at(x, y)
+    if get_cursor() != (int(x), int(y)) or not fg or not top:
+        return False
+    if window_pid(fg) != pid or window_pid(top) != pid:
+        return False
+    return _left_click()
+
+
+def key_down(vk):
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def foreground():
+    return user32.GetForegroundWindow()
+
+
+def owner_root(hwnd):
+    """يصعد عبر المالك (GW_OWNER) حتى النافذة الرئيسية: القوائم المنسدلة والحوارات تتبع نافذتها."""
+    for _ in range(8):
+        owner = user32.GetWindow(hwnd, 4)
+        if not owner:
+            break
+        hwnd = owner
+    return hwnd
+
+
+def top_windows(pid):
+    """النوافذ الظاهرة بلا مالك لعملية معينة، من الأعلى إلى الأسفل."""
+    found = []
+
+    def cb(hwnd, _):
+        if (user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, 4)
+                and window_pid(hwnd) == pid):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found
 
 
 def set_clipboard(text):

@@ -10,14 +10,16 @@ import tkinter as tk
 import traceback
 from tkinter import filedialog, messagebox, ttk
 
+import macro
 import shell_integration
 import winput
 from activation import STEPS, Sequence, Stopped
 from excel_reader import (BLUE, GREEN, LABELS, NONE, RED, YELLOW, ExcelError,
                           load_subscribers, normalize_ar, shorten_name)
 
-VERSION = "2.0"
+VERSION = "2.1"
 APP_TITLE = "مساعد التفعيل"
+CREDIT = "تطوير: أبو الحسن واحد عراق"
 ROW_BG = {GREEN: "#E5F6EE", RED: "#FCE8E8", BLUE: "#E6F1FF", YELLOW: "#FFF3D8", NONE: "#FFFFFF"}
 WORD_CHOICES = {"الاسم كاملاً": 0, "أول كلمة": 1, "أول كلمتين": 2, "أول 3 كلمات": 3}
 
@@ -95,12 +97,12 @@ class App:
 
         root.title("%s %s" % (APP_TITLE, VERSION))
         self.scale = max(1, root.winfo_fpixels("1i") / 96)
-        size = "%dx%d" % (self.px(370), self.px(398))
+        size = "%dx%d" % (self.px(380), self.px(440))
         try:
             root.geometry(self.cfg.get("compact_geometry", size))
         except tk.TclError:
             root.geometry(size)
-        root.minsize(self.px(315), self.px(235))
+        root.minsize(self.px(330), self.px(260))
         root.attributes("-topmost", bool(self.cfg.get("topmost", True)))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.report_callback_exception = self.on_tk_error
@@ -118,22 +120,24 @@ class App:
     # ------------------------------------------------------------ واجهة
     def build_ui(self):
         root = self.root
-        self.bg, self.ink, self.teal = "#F4F7FA", "#14283D", "#00756A"
+        self.bg, self.ink, self.teal, self.navy = "#F3F6FA", "#14283D", "#00857A", "#0E2A47"
         root.configure(bg=self.bg)
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 10), background=self.bg, foreground=self.ink)
-        style.configure("Treeview", rowheight=self.px(31), background="white",
+        style.configure("Treeview", rowheight=self.px(34), background="white",
                         fieldbackground="white", borderwidth=0, font=("Segoe UI", 10))
-        style.configure("Treeview.Heading", background="#E3EBF2", foreground=self.ink,
-                        relief="flat", padding=4, font=("Segoe UI", 9, "bold"))
-        style.map("Treeview", background=[("selected", "#166961")], foreground=[("selected", "white")])
-        style.configure("TButton", padding=(6, 4), borderwidth=0, background="#E2EBF1")
-        style.map("TButton", background=[("active", "#D3E2ED")])
-        style.configure("Accent.TButton", background=self.teal, foreground="white")
-        style.map("Accent.TButton", background=[("active", "#005D54")])
-        style.configure("TEntry", padding=5)
-        style.configure("TCombobox", padding=4)
+        style.configure("Treeview.Heading", background="#E6EDF4", foreground="#3C5670",
+                        relief="flat", padding=5, font=("Segoe UI", 9, "bold"))
+        style.map("Treeview", background=[("selected", "#0B6F66")], foreground=[("selected", "white")])
+        style.configure("TButton", padding=(8, 5), borderwidth=0, background="#E3EBF3", relief="flat")
+        style.map("TButton", background=[("active", "#D2E0EC")])
+        style.configure("Accent.TButton", background=self.teal, foreground="white", font=("Segoe UI", 10, "bold"))
+        style.map("Accent.TButton", background=[("active", "#006B62")])
+        style.configure("TEntry", padding=6, fieldbackground="white", bordercolor="#D3DEE8")
+        style.configure("TCombobox", padding=5)
+        style.configure("TCheckbutton", background=self.bg)
+        style.configure("TRadiobutton", background=self.bg)
         self.filter_var = tk.StringVar(value=self.cfg.get("filter", GREEN))
         self.search_var = tk.StringVar()
         self.send_var = tk.StringVar(value=self.cfg.get("send", "name"))
@@ -145,49 +149,67 @@ class App:
         self.top_var = tk.BooleanVar(value=bool(self.cfg.get("topmost", True)))
         self.auto_var = tk.BooleanVar(value=bool(self.cfg.get("auto", False)))
         self.aliases = [tk.StringVar(value=x) for x in self.cfg.get("aliases", [""]*5)]
+        self.speed_var = tk.StringVar(value=self.cfg.get("speed", "عادي"))
+        if self.speed_var.get() not in macro.SPEEDS:
+            self.speed_var.set("عادي")
+        self.safe_var = tk.BooleanVar(value=bool(self.cfg.get("safe_sub", True)))
         self.sequence = None
+        self.recorder = None
         self.calibrating = False
         self.settings_win = None
         self.details_win = None
 
-        self.panel = ttk.Frame(root, padding=(8, 7, 8, 4))
+        self.head = tk.Frame(root, bg=self.navy)
+        self.head.pack(fill="x")
+        brand = tk.Frame(self.head, bg=self.navy)
+        brand.pack(side="right", padx=12, pady=7)
+        tk.Label(brand, text=APP_TITLE, bg=self.navy, fg="white", font=("Segoe UI", 13, "bold")).pack(anchor="e")
+        tk.Label(brand, text=CREDIT, bg=self.navy, fg="#8DB4D6", font=("Segoe UI", 8)).pack(anchor="e")
+        tk.Label(self.head, text="v" + VERSION, bg="#1E4D79", fg="white", font=("Segoe UI", 8, "bold"),
+                 padx=7, pady=1).pack(side="left", padx=12)
+        self.divider = tk.Frame(root, bg=self.teal, height=2)
+        self.divider.pack(fill="x")
+
+        self.panel = ttk.Frame(root, padding=(9, 8, 9, 4))
         self.panel.pack(fill="both", expand=True)
         top = ttk.Frame(self.panel)
         top.pack(fill="x")
-        ttk.Button(top, text="فتح إكسل", style="Accent.TButton", width=10,
-                   command=self.open_file).pack(side="right")
-        self.pos_label = ttk.Button(top, width=13, command=self.calibrate)
+        ttk.Button(top, text="📂 إكسل", style="Accent.TButton", command=self.open_file).pack(side="right")
+        self.pos_label = ttk.Button(top, command=self.calibrate)
         self.pos_label.pack(side="right", padx=4)
+        self.steps_btn = ttk.Button(top, command=self.start_recording)
+        self.steps_btn.pack(side="right")
+        ttk.Button(top, text="⚙", width=3, command=self.settings).pack(side="left")
         self.update_pos_label()
-        ttk.Button(top, text="الإعدادات", width=9, command=self.settings).pack(side="left")
+        self.update_steps_label()
 
         row = ttk.Frame(self.panel)
-        row.pack(fill="x", pady=(7, 3))
+        row.pack(fill="x", pady=(8, 3))
         self.colors = {k: name.split(" -")[0] for k, name in LABELS.items()}
         self.colors["all"] = "الكل"
         self.color = ttk.Combobox(row, state="readonly", values=list(self.colors.values()),
-                                  width=9, justify="right")
+                                  width=8, justify="right")
         self.color.set(self.colors.get(self.filter_var.get(), "الكل"))
-        self.color.pack(side="left", padx=(0, 5))
+        self.color.pack(side="left", padx=(0, 6))
         self.color.bind("<<ComboboxSelected>>", self.change_color)
-        ttk.Label(row, text="بحث").pack(side="right", padx=(5, 0))
+        ttk.Label(row, text="🔍").pack(side="right", padx=(5, 0))
         search = ttk.Entry(row, textvariable=self.search_var, width=10, justify="right")
         search.pack(side="right", fill="x", expand=True)
         root.bind("<Control-f>", lambda e: search.focus_set())
 
         mode = ttk.Frame(self.panel)
         mode.pack(fill="x", pady=(2, 6))
-        ttk.Checkbutton(mode, text="متابعة إلى بطاقة التفعيل", variable=self.auto_var,
+        ttk.Checkbutton(mode, text="متابعة التفعيل تلقائياً", variable=self.auto_var,
                         command=self.mode_changed).pack(side="right")
-        self.count = ttk.Label(mode, foreground=self.teal, font=("Segoe UI", 9, "bold"))
+        self.count = tk.Label(mode, bg="#D8F0EC", fg="#005F57", font=("Segoe UI", 9, "bold"), padx=7)
         self.count.pack(side="left")
         self.status = ttk.Label(self.panel, text="افتح ملف إكسل للبدء", anchor="e",
                                 foreground="#405970", font=("Segoe UI", 9))
-        self.status.pack(side="bottom", fill="x", pady=(4, 0))
+        self.status.pack(side="bottom", fill="x", pady=(5, 0))
         body = ttk.Frame(self.panel)
         body.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(body, columns=("notes", "name"), show="headings", selectmode="browse")
-        for c, t, w in (("notes", "الملاحظات", 147), ("name", "اسم المشترك", 181)):
+        for c, t, w in (("notes", "الملاحظات", 150), ("name", "اسم المشترك", 190)):
             self.tree.heading(c, text=t, anchor="e")
             self.tree.column(c, width=self.px(w), minwidth=self.px(90), anchor="e", stretch=True)
         for key, bg in ROW_BG.items():
@@ -201,9 +223,13 @@ class App:
         self.tree.bind("<Return>", self.on_click)
         self.tree.bind("<Button-3>", self.toggle_done)
         self.search_var.trace_add("write", lambda *a: self.refresh())
-        self.running = ttk.Frame(root, padding=5)
-        ttk.Button(self.running, text="إيقاف", width=7, command=self.cancel).pack(side="left")
-        self.progress = ttk.Label(self.running, anchor="e", foreground=self.teal)
+
+        self.running = tk.Frame(root, bg=self.navy, padx=10, pady=7)
+        tk.Button(self.running, text="إيقاف", command=self.cancel, bg="#D64545", fg="white",
+                  activebackground="#B83636", activeforeground="white", relief="flat", bd=0,
+                  padx=11, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2").pack(side="left", padx=(6, 0))
+        self.progress = tk.Label(self.running, anchor="e", justify="right", bg=self.navy, fg="white",
+                                 font=("Segoe UI", 10, "bold"), wraplength=self.px(250))
         self.progress.pack(side="right", fill="x", expand=True)
         root.bind("<Escape>", lambda e: self.cancel())
 
@@ -264,8 +290,19 @@ class App:
                         command=self.enter_changed).pack(anchor="e")
         ttk.Checkbutton(box, text="فوق كل النوافذ", variable=self.top_var,
                         command=lambda: self.root.attributes("-topmost", self.top_var.get())).pack(anchor="e")
+        ttk.Checkbutton(box, text="المتابعة التلقائية: ابحث باسم الاشتراك (أأمن)", variable=self.safe_var).pack(anchor="e")
+        line = ttk.Frame(box)
+        line.pack(fill="x", pady=3)
+        ttk.Combobox(line, textvariable=self.speed_var, values=list(macro.SPEEDS), state="readonly",
+                     width=8, justify="right").pack(side="left")
+        ttk.Label(line, text="سرعة الخطوات المسجّلة").pack(side="right")
+        steps_line = ttk.Frame(box)
+        steps_line.pack(fill="x", pady=3)
+        ttk.Button(steps_line, text="إعادة معايرة الخطوات", command=lambda: (win.destroy(), self.start_recording())
+                   ).pack(side="right", padx=2)
+        ttk.Button(steps_line, text="مسح الخطوات", command=self.clear_steps).pack(side="right", padx=2)
         ttk.Separator(box).pack(fill="x", pady=6)
-        ttk.Label(box, text="تسميات بديلة للأزرار (اختياري)", foreground=self.teal,
+        ttk.Label(box, text="تسميات بديلة للأزرار (اختياري، تُستعمل فقط بلا معايرة)", foreground=self.teal,
                   font=("Segoe UI", 10, "bold")).pack(anchor="e")
         for i, step in enumerate(STEPS):
             line = ttk.Frame(box)
@@ -284,6 +321,14 @@ class App:
         grid.columnconfigure((0, 1), weight=1)
         for i, (title, action) in enumerate(buttons):
             ttk.Button(grid, text=title, command=action).grid(row=i//2, column=i%2, sticky="ew", padx=2, pady=2)
+        ttk.Label(box, text="%s  •  الإصدار %s" % (CREDIT, VERSION), foreground=self.teal,
+                  font=("Segoe UI", 9, "bold")).pack(pady=(10, 0))
+
+    def clear_steps(self):
+        self.cfg.pop("steps", None)
+        save_config(self.cfg)
+        self.update_steps_label()
+        self.set_status("تم مسح الخطوات المسجّلة")
 
     def enter_changed(self):
         if not self.enter_var.get():
@@ -293,7 +338,75 @@ class App:
         self.status.config(text=text, wraplength=max(self.px(270), self.root.winfo_width() - 22))
 
     def update_pos_label(self):
-        self.pos_label.config(text="تغيير الحقل" if self.cfg.get("target") else "تحديد الحقل")
+        self.pos_label.config(text="🎯 الحقل ✓" if self.cfg.get("target") else "🎯 الحقل")
+
+    def macro_points(self):
+        pts = self.cfg.get("steps")
+        return pts if macro.valid_points(pts) else None
+
+    def update_steps_label(self):
+        self.steps_btn.config(text="🧭 الخطوات ✓" if self.macro_points() else "🧭 الخطوات")
+
+    # ------------------------------------------------------------ معايرة الخطوات
+    def start_recording(self):
+        if self.busy or self.recorder:
+            return
+        if not winput.IS_WIN:
+            messagebox.showinfo(APP_TITLE, "معايرة الخطوات تعمل على ويندوز فقط.")
+            return
+        if not messagebox.askokcancel(
+                APP_TITLE,
+                "سنسجّل أماكن الأزرار الخمسة مرة واحدة.\n\n"
+                "1) افتح في برنامج الاشتراكات مشتركاً للتجربة.\n"
+                "2) لكل زر: ضع المؤشر فوقه واضغط F8، ثم اضغط الزر بنفسك لتنتقل للخطوة التالية.\n"
+                "3) آخر زر (بطاقة تفعيل): سجّله بـ F8 ولا تضغطه.\n\n"
+                "يظهر شريط صغير بالتعليمات. للإلغاء اضغط (إيقاف)."):
+            return
+        self.busy = True
+        self.recorder = macro.Recorder()
+        self.fold("", size=(400, 92))
+        self.show_record_step()
+        self.root.after(60, self.poll_recording)
+
+    def show_record_step(self, warning=""):
+        rec = self.recorder
+        text = "%d/5 • %s" % (rec.index + 1, macro.HINTS[rec.index])
+        self.progress.config(text=(warning + "\n" if warning else "") + text)
+
+    def poll_recording(self):
+        rec = self.recorder
+        if not rec:
+            return
+        try:
+            result = rec.poll()
+        except Exception:
+            log.exception("recording failed")
+            self.stop_recording("تعذّرت المعايرة. راجع السجل.")
+            return
+        if result:
+            kind, value = result
+            if kind == "error":
+                self.show_record_step("⚠ " + value)
+            elif kind == "point":
+                self.show_record_step()
+            else:
+                self.cfg["steps"] = rec.points
+                save_config(self.cfg)
+                log.info("steps calibrated: %s", rec.points)
+                self.stop_recording("✓ تم حفظ الخطوات الخمس", ok=True)
+                return
+        self.root.after(50, self.poll_recording)
+
+    def stop_recording(self, msg, ok=False):
+        self.recorder = None
+        self.restore()
+        self.update_steps_label()
+        self.set_status(msg)
+        if ok:
+            messagebox.showinfo(APP_TITLE, "تمت المعايرة.\n\nجرّب أول مرة على مشترك واحد وراقب الخطوات. "
+                                           "اضغط Esc في أي لحظة لإيقاف التنفيذ.\n"
+                                           "إذا تحرّكت نافذة البرنامج أو تغيّر حجمها يتكيّف المساعد تلقائياً؛ "
+                                           "وإن تغيّر تصميم البرنامج أعد المعايرة.")
 
     # ------------------------------------------------------------ الملف
     def open_file(self):
@@ -475,6 +588,14 @@ class App:
             return
         text = it["sub"] if self.send_var.get() == "sub" and it["sub"] else \
             shorten_name(it["name"], WORD_CHOICES.get(self.words_var.get(), 0))
+        if self.auto_var.get() and self.macro_points():
+            # الخطوات المسجّلة تنقر بلا تحقق من الاسم، فنبحث باسم الاشتراك لأنه فريد.
+            if self.safe_var.get() and it["sub"]:
+                text = it["sub"]
+            elif not it["sub"] and not messagebox.askokcancel(
+                    APP_TITLE, "لا يوجد اسم اشتراك لهذا المشترك في الإكسل.\n"
+                               "إذا تطابق أكثر من مشترك في البحث قد يُفعَّل الشخص الخطأ.\nمتابعة؟\n" + it["name"]):
+                return
         self.tree.selection_set(iid)
         self.root.after(30, lambda: self.send(it, iid, text))
 
@@ -493,7 +614,11 @@ class App:
             if not self.deliver(text):
                 return
             if auto:
-                self.sequence = Sequence(self.hwnd, it, [a.get() for a in self.aliases])
+                points = self.macro_points()
+                if points:
+                    self.sequence = macro.MacroSequence(self.hwnd, points, macro.SPEEDS.get(self.speed_var.get(), 1.0))
+                else:
+                    self.sequence = Sequence(self.hwnd, it, [a.get() for a in self.aliases])
                 self.active_row = (it, iid)
                 self.root.after(350, self.advance)
             else:
@@ -513,29 +638,35 @@ class App:
             self.tree.selection_set(iid)
             self.tree.see(iid)
 
-    def fold(self):
+    def fold(self, text="جارٍ البحث…", size=(330, 54)):
         for win in (self.details_win, self.settings_win):
             if win and win.winfo_exists():
                 win.destroy()
         self.old_geometry = self.root.geometry()
+        self.head.pack_forget()
+        self.divider.pack_forget()
         self.panel.pack_forget()
         self.running.pack(fill="both", expand=True)
-        self.progress.config(text="جارٍ البحث…")
+        self.progress.config(text=text, wraplength=self.px(size[0] - 110))
         self.root.minsize(self.px(260), self.px(42))
-        self.root.geometry("%dx%d" % (self.px(310), self.px(48)))
+        self.root.geometry("%dx%d" % (self.px(size[0]), self.px(size[1])))
         self.root.update_idletasks()
 
     def restore(self):
         self.busy = False
         if hasattr(self, "old_geometry"):
             self.running.pack_forget()
+            self.head.pack(fill="x")
+            self.divider.pack(fill="x")
             self.panel.pack(fill="both", expand=True)
-            self.root.minsize(self.px(315), self.px(235))
+            self.root.minsize(self.px(330), self.px(260))
             self.root.geometry(self.old_geometry)
             del self.old_geometry
 
     def cancel(self):
-        if self.sequence:
+        if self.recorder:
+            self.stop_recording("أُلغيت المعايرة.")
+        elif self.sequence:
             self.finish("توقّفت المتابعة بطلبك.")
 
     def finish(self, msg):
@@ -552,14 +683,15 @@ class App:
             return
         try:
             index = seq.index
-            self.progress.config(text="%d / 5   %s" % (index+1, STEPS[index][0]))
+            dots = "".join("●" if i < index else "◉" if i == index else "○" for i in range(5))
+            self.progress.config(text="%s  %d/5  %s" % (dots, index + 1, STEPS[index][0]))
             if seq.tick():
                 self.mark_row(*self.active_row)
                 self.finish("ضُغط زر بطاقة التفعيل • راجع النتيجة")
                 return
             self.root.after(350 if seq.index != index else 105, self.advance)
         except Stopped as e:
-            self.finish("توقف عند " + STEPS[seq.index][0] + " • " + str(e))
+            self.finish("توقف عند " + STEPS[min(seq.index, 4)][0] + " • " + str(e))
         except Exception:
             log.exception("activation stopped")
             self.finish("تعذّرت متابعة الخطوات. راجع السجل.")
@@ -667,7 +799,8 @@ class App:
         self.cfg.update(filter=self.filter_var.get(), send=self.send_var.get(), enter=self.enter_var.get(),
                         method=self.method_var.get(), words=self.words_var.get(), topmost=self.top_var.get(),
                         compact_geometry=self.root.geometry(), done=sorted(self.done),
-                        auto=self.auto_var.get(), aliases=[v.get().strip() for v in self.aliases])
+                        auto=self.auto_var.get(), speed=self.speed_var.get(), safe_sub=self.safe_var.get(),
+                        aliases=[v.get().strip() for v in self.aliases])
         save_config(self.cfg)
         if not save_only:
             self.root.destroy()
